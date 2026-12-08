@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kenya Power Outage & Transformer Fault Analyzer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/aframe/1.4.2/aframe.min.js"></script>
+<script src="CaseKnowledge.js"></script>
+<script src="NLPPipeline.js"></script>
+<script src="TextMLModel.js"></script>
+<script src="InferenceEngine.js"></script>
+<script src="aframe-components.js"></script>
+<style>
+html,body{margin:0;height:100%;font-family:"Segoe UI",system-ui,sans-serif}
+#ui{position:fixed;left:10px;bottom:10px;width:min(440px,92vw);background:#0d1a22;color:#eef2f0;border:1px solid #f4c542;border-radius:6px;padding:12px;z-index:9;font-size:14px}
+#ui b{display:block;margin-bottom:6px}
+#ui textarea{width:100%;height:84px;box-sizing:border-box;background:#08121a;color:#eef2f0;border:1px solid #2c4a58;border-radius:4px;padding:6px;font:13px/1.35 inherit}
+#ui button{background:#f4c542;color:#06141b;border:0;border-radius:4px;padding:6px 10px;margin:6px 6px 0 0;font-weight:600;cursor:pointer}
+#ui button.s{background:transparent;color:#eef2f0;border:1px solid #2c4a58;font-weight:400}
+#ui button:focus-visible{outline:2px solid #fff}
+</style>
+</head>
+<body>
+<div id="ui"><b id="ttl"></b><textarea id="t" aria-label="Input text"></textarea>
+  <button id="go">Analyse</button><button class="s" id="clr">Clear history</button><div id="samples"></div></div>
+<a-scene background="color:#15120a" vr-mode-ui="enabled:false">
+  <a-entity position="0 1.6 7" camera look-controls wasd-controls></a-entity>
+  <a-plane rotation="-90 0 0" width="50" height="50" color="#101c22"></a-plane>
+  <a-entity id="world"></a-entity>
+  <a-entity id="xai" xai-panel position="0 4.2 -8" scale="1.5 1.5 1.5"></a-entity>
+  <a-entity id="board" xai-panel position="-7 2.6 -3" rotation="0 30 0"></a-entity>
+</a-scene>
+<script>
+// Controller: text box -> triage() (NLP -> ML -> logic -> decision) -> 3D scene + XAI panel
+const $ = id => document.getElementById(id), pct = x => Math.round(x * 100) + '%', S = [], pos = {};
+$('ttl').textContent = CASE.title; $('t').value = CASE.samples[0];
+CASE.nodes.forEach(n => { pos[n.id] = n; const e = document.createElement('a-entity'); e.id = 'n-' + n.id; e.setAttribute('position', `${n.x} 0 ${n.z}`); e.setAttribute('scene-node', { label: n.label, shape: n.shape || 'sphere', value: n.value ?? .3 }); $('world').appendChild(e); });
+(CASE.links || []).forEach(([a, b]) => { const e = document.createElement('a-entity'); e.setAttribute('line', `start:${pos[a].x} .5 ${pos[a].z}; end:${pos[b].x} .5 ${pos[b].z}; color:#4d9fb0; opacity:.6`); $('world').appendChild(e); });
+CASE.samples.forEach((s, i) => { const b = document.createElement('button'); b.className = 's'; b.textContent = 'Sample ' + (i + 1); b.onclick = () => { $('t').value = s; run(); }; $('samples').appendChild(b); });
+function run() {
+  const text = $('t').value; if (!text.trim()) return;
+  const { a, P, r, d } = triage(text, S);
+  document.querySelectorAll('[dispatch-badge]').forEach(e => e.remove());
+  CASE.nodes.forEach(n => { const lv = (d.levels || {})[n.id] || 0, v = (d.values || {})[n.id]; $('n-' + n.id).setAttribute('scene-node', Object.assign({ level: lv }, v !== undefined ? { value: v } : {})); });
+  Object.entries(d.badges || {}).forEach(([id, txt]) => { if (!pos[id]) return; const e = document.createElement('a-entity'); e.setAttribute('position', `${pos[id].x} 2.9 ${pos[id].z}`); e.setAttribute('dispatch-badge', { text: txt, color: ['#4d9fb0', '#6ea8fe', '#f4a259', '#d7263d'][(d.levels || {})[id] || 0] }); $('world').appendChild(e); });
+  const ents = Object.entries(a.entities).map(([k, v]) => k + ': ' + v.slice(0, 3).join('/')).join(' | ') || 'none';
+  const probs = Object.entries(P).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([k, v]) => k + ' ' + pct(v)).join('  ');
+  const fired = [...r.fired].sort((x, y) => Math.abs(y.cf) - Math.abs(x.cf)).slice(0, 8).map(f => `${f.id}>${f.concl} ${f.cf >= 0 ? '+' : ''}${f.cf.toFixed(2)}`).join(', ');
+  const lines = [`INPUT #${S.length}   sentences ${a.sentences.length}   tokens ${a.tokens.length}`, `TOKENS: ${a.tokens.slice(0, 14).join(' ')}`];
+  if (CASE.logMode) lines.push(`TEMPLATE: ${a.template.slice(0, 90)}`);
+  lines.push(`NER: ${ents}`, `ML ${ML.name}: ${probs}`, `FIRED RULES (${r.fired.length}): ${fired}`, `DECISION: ${d.verdict}`);
+  $('xai').setAttribute('xai-panel', 'text', lines.join('\n'));
+  $('board').setAttribute('xai-panel', 'text', d.note || ' ');
+}
+$('go').onclick = run;
+$('clr').onclick = () => { S.length = 0; CASE.nodes.forEach(n => $('n-' + n.id).setAttribute('scene-node', 'level', 0)); document.querySelectorAll('[dispatch-badge]').forEach(e => e.remove()); };
+</script>
+</body>
+</html>
